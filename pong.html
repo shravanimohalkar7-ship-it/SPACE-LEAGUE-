@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Simple Pong</title>
+  <style>
+    :root {
+      --bg: #061023;
+      --panel: #0b1b2e;
+      --accent: #00d4ff;
+      --accent2: #ff6fa3;
+      --text: #e6f0ff;
+    }
+    html,body {
+      height: 100%;
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+      background: radial-gradient(circle at 10% 10%, rgba(0,212,255,0.06), transparent 10%),
+                  radial-gradient(circle at 90% 90%, rgba(255,111,163,0.03), transparent 10%),
+                  var(--bg);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .wrap {
+      width: 960px;
+      max-width: 96vw;
+      aspect-ratio: 16/9;
+      background: linear-gradient(180deg, rgba(255,255,255,0.02), transparent 40%), var(--panel);
+      border-radius: 12px;
+      box-shadow: 0 8px 30px rgba(2,6,23,0.7), 0 0 40px rgba(0,212,255,0.03);
+      display: grid;
+      grid-template-rows: 64px 1fr;
+      overflow: hidden;
+    }
+    header {
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      padding: 10px 20px;
+      gap: 12px;
+      border-bottom: 1px solid rgba(255,255,255,0.03);
+    }
+    .title {
+      display:flex;
+      gap:12px;
+      align-items:center;
+    }
+    .logo {
+      width:42px;
+      height:42px;
+      border-radius:8px;
+      background: linear-gradient(135deg,var(--accent),var(--accent2));
+      box-shadow: 0 6px 18px rgba(0,212,255,0.12);
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      font-weight:700;
+      color:#072233;
+    }
+    .title h1 { font-size:18px; margin:0; }
+    .controls {
+      display:flex;
+      gap:10px;
+      align-items:center;
+    }
+    button {
+      background: transparent;
+      border: 1px solid rgba(255,255,255,0.06);
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight:600;
+    }
+    button.primary {
+      background: linear-gradient(90deg,var(--accent),var(--accent2));
+      border: none;
+      color: #051226;
+      box-shadow: 0 8px 24px rgba(0,212,255,0.08);
+    }
+    canvas {
+      display:block;
+      width:100%;
+      height:100%;
+      cursor: none; /* hide cursor for mouse-control feel (optional) */
+    }
+    .hint {
+      font-size:13px;
+      color: rgba(230,240,255,0.7);
+    }
+    .center-overlay {
+      position: absolute;
+      display:flex;
+      flex-direction:column;
+      align-items:center;
+      justify-content:center;
+      gap:12px;
+      inset:0;
+      pointer-events:none;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap" id="game-wrap">
+    <header>
+      <div class="title">
+        <div class="logo">P</div>
+        <div>
+          <h1>Simple Pong</h1>
+          <div class="hint">Left: mouse or ↑/↓ — Right: computer</div>
+        </div>
+      </div>
+      <div class="controls">
+        <div id="scoreboard" style="font-weight:700; letter-spacing:1px">Player 0 — 0 CPU</div>
+        <button id="serveBtn" class="primary">Serve</button>
+        <button id="resetBtn">Reset</button>
+      </div>
+    </header>
+
+    <div style="position:relative;">
+      <canvas id="c"></canvas>
+      <div class="center-overlay" id="overlay" style="display:flex;pointer-events:none;">
+        <div id="message" style="background:rgba(0,0,0,0.45); padding:12px 18px; border-radius:10px; border:1px solid rgba(255,255,255,0.03); pointer-events:auto;">
+          Click Serve to start
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  const canvas = document.getElementById('c');
+  const wrap = document.getElementById('game-wrap');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const scoreboardEl = document.getElementById('scoreboard');
+  const serveBtn = document.getElementById('serveBtn');
+  const resetBtn = document.getElementById('resetBtn');
+  const overlay = document.getElementById('overlay');
+  const message = document.getElementById('message');
+
+  // Resize canvas to CSS pixels
+  function resize() {
+    const rect = wrap.getBoundingClientRect();
+    canvas.width = Math.floor(rect.width * devicePixelRatio);
+    canvas.height = Math.floor((rect.height - 64) * devicePixelRatio); // header is 64px
+    canvas.style.width = rect.width + 'px';
+    canvas.style.height = (rect.height - 64) + 'px';
+    ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // Game state
+  const state = {
+    width: canvas.width / devicePixelRatio,
+    height: canvas.height / devicePixelRatio,
+    p1Score: 0,
+    p2Score: 0,
+    running: false,
+    paused: true
+  };
+
+  // Paddles and ball
+  const paddle = {
+    width: 12,
+    height: 80,
+    margin: 20,
+    speed: 6
+  };
+
+  const p1 = { x: paddle.margin, y: 0, vy: 0 }; // player left
+  const p2 = { x: 0, y: 0, vy: 0 }; // cpu right
+
+  const ball = {
+    x: 0, y: 0, r: 8,
+    vx: 0, vy: 0,
+    speed: 5,
+    maxSpeed: 14
+  };
+
+  // Initialize positions
+  function resetPositions() {
+    state.width = canvas.width / devicePixelRatio;
+    state.height = canvas.height / devicePixelRatio;
+    p1.y = state.height / 2 - paddle.height / 2;
+    p1.x = paddle.margin;
+    p2.x = state.width - paddle.margin - paddle.width;
+    p2.y = state.height / 2 - paddle.height / 2;
+    ball.x = state.width / 2;
+    ball.y = state.height / 2;
+    ball.speed = 5;
+    ball.vx = 0;
+    ball.vy = 0;
+    updateScoreboard();
+    draw();
+  }
+
+  function updateScoreboard() {
+    scoreboardEl.textContent = `Player ${state.p1Score} — ${state.p2Score} CPU`;
+  }
+
+  // Serve ball in a random vertical direction toward side
+  function serve(toRight = Math.random() > 0.5) {
+    const angle = (Math.random() * Math.PI / 4) - (Math.PI / 8); // -22.5° to 22.5°
+    const dir = toRight ? 1 : -1;
+    ball.speed = 5;
+    ball.vx = Math.cos(angle) * ball.speed * dir;
+    ball.vy = Math.sin(angle) * ball.speed;
+    state.running = true;
+    state.paused = false;
+    overlay.style.display = 'none';
+  }
+
+  // Basic CPU follow with max speed and smoothing
+  function updateCPU() {
+    const center = p2.y + paddle.height / 2;
+    const target = ball.y;
+    const diff = target - center;
+    // speed proportional but capped
+    const followSpeed = Math.sign(diff) * Math.min(Math.abs(diff) * 0.12 + 1.2, 6.5);
+    p2.y += followSpeed;
+    // clamp
+    p2.y = Math.max(0, Math.min(state.height - paddle.height, p2.y));
+  }
+
+  // Input: mouse and keyboard (arrow keys)
+  let mouseY = null;
+  window.addEventListener('mousemove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
+      mouseY = e.clientY - rect.top;
+    } else {
+      // outside canvas
+      mouseY = null;
+    }
+  });
+
+  const keys = { ArrowUp: false, ArrowDown: false };
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
+      keys[e.code] = true;
+      e.preventDefault();
+    }
+    if (e.code === 'Space' && state.paused) {
+      serve();
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'ArrowUp' || e.code === 'ArrowDown') {
+      keys[e.code] = false;
+      e.preventDefault();
+    }
+  });
+
+  function updatePlayer() {
+    // Mouse control takes precedence if available
+    if (mouseY !== null) {
+      // center paddle under mouse
+      p1.y = mouseY - paddle.height / 2;
+    } else {
+      // arrow key movement
+      if (keys.ArrowUp) p1.y -= paddle.speed;
+      if (keys.ArrowDown) p1.y += paddle.speed;
+    }
+    // clamp
+    p1.y = Math.max(0, Math.min(state.height - paddle.height, p1.y));
+  }
+
+  // Collision detection and ball physics
+  function checkCollisions() {
+    // top/bottom walls
+    if (ball.y - ball.r <= 0) {
+      ball.y = ball.r;
+      ball.vy *= -1;
+    } else if (ball.y + ball.r >= state.height) {
+      ball.y = state.height - ball.r;
+      ball.vy *= -1;
+    }
+
+    // left paddle
+    if (ball.x - ball.r <= p1.x + paddle.width) {
+      if (ball.y >= p1.y && ball.y <= p1.y + paddle.height) {
+        // reflect
+        const relativeY = (ball.y - (p1.y + paddle.height / 2)) / (paddle.height / 2); // -1..1
+        const bounceAngle = relativeY * (Math.PI / 3); // max 60°
+        const dir = 1; // to right
+        ball.speed = Math.min(ball.speed * 1.03, ball.maxSpeed);
+        ball.vx = Math.cos(bounceAngle) * ball.speed * dir;
+        ball.vy = Math.sin(bounceAngle) * ball.speed;
+        ball.x = p1.x + paddle.width + ball.r + 0.5; // nudge out to avoid re-collide
+      }
+    }
+
+    // right paddle
+    if (ball.x + ball.r >= p2.x) {
+      if (ball.y >= p2.y && ball.y <= p2.y + paddle.height) {
+        const relativeY = (ball.y - (p2.y + paddle.height / 2)) / (paddle.height / 2);
+        const bounceAngle = relativeY * (Math.PI / 3);
+        const dir = -1;
+        ball.speed = Math.min(ball.speed * 1.03, ball.maxSpeed);
+        ball.vx = Math.cos(bounceAngle) * ball.speed * dir;
+        ball.vy = Math.sin(bounceAngle) * ball.speed;
+        ball.x = p2.x - ball.r - 0.5;
+      }
+    }
+
+    // scoring
+    if (ball.x + ball.r < 0) {
+      // CPU scores
+      state.p2Score++;
+      state.running = false;
+      state.paused = true;
+      overlay.style.display = 'flex';
+      message.textContent = 'CPU scores — click Serve';
+      updateScoreboard();
+      resetBallToCenter(-1);
+    } else if (ball.x - ball.r > state.width) {
+      // Player scores
+      state.p1Score++;
+      state.running = false;
+      state.paused = true;
+      overlay.style.display = 'flex';
+      message.textContent = 'You score — click Serve';
+      updateScoreboard();
+      resetBallToCenter(1);
+    }
+  }
+
+  function resetBallToCenter(lastDir = null) {
+    ball.x = state.width / 2;
+    ball.y = state.height / 2;
+    ball.speed = 5;
+    // prepare serve toward last winner or random
+    ball.vx = 0; ball.vy = 0;
+    // show overlay
+  }
+
+  function step() {
+    if (state.running) {
+      // move ball
+      ball.x += ball.vx;
+      ball.y += ball.vy;
+      checkCollisions();
+      // CPU and player updates
+      updateCPU();
+      updatePlayer();
+    } else {
+      // when paused: allow subtle animation or allow player move
+      updatePlayer();
+      // optionally, move CPU to center
+      const desired = state.height/2 - paddle.height/2;
+      p2.y += (desired - p2.y) * 0.06;
+    }
+  }
+
+  function drawNet() {
+    const dash = 12, gap = 8;
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    const cx = state.width / 2;
+    for (let y = 0; y < state.height; y += dash + gap) {
+      ctx.fillRect(cx - 1, y, 2, dash);
+    }
+  }
+
+  function draw() {
+    // background
+    ctx.fillStyle = '#061023';
+    ctx.fillRect(0, 0, state.width, state.height);
+
+    // net
+    drawNet();
+
+    // paddles
+    const roundRect = (x,y,w,h, radius=6, color='#00d4ff') => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(x+radius, y);
+      ctx.arcTo(x+w, y, x+w, y+h, radius);
+      ctx.arcTo(x+w, y+h, x, y+h, radius);
+      ctx.arcTo(x, y+h, x, y, radius);
+      ctx.arcTo(x, y, x+w, y, radius);
+      ctx.closePath();
+      ctx.fill();
+    };
+
+    roundRect(p1.x, p1.y, paddle.width, paddle.height, 6, 'rgba(0,212,255,0.95)');
+    roundRect(p2.x, p2.y, paddle.width, paddle.height, 6, 'rgba(255,111,163,0.95)');
+
+    // ball
+    ctx.beginPath();
+    const grad = ctx.createRadialGradient(ball.x-3, ball.y-3, 1, ball.x, ball.y, ball.r+6);
+    grad.addColorStop(0, '#fff');
+    grad.addColorStop(0.25, '#ffd6eb');
+    grad.addColorStop(1, '#ff6fa3');
+    ctx.fillStyle = grad;
+    ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // score (big center)
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.font = '700 56px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(state.p1Score + '   ' + state.p2Score, state.width / 2, 80);
+
+    // small HUD top-left
+    ctx.font = '600 14px system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(230,240,255,0.75)';
+    ctx.textAlign = 'left';
+    ctx.fillText('Player', 14, 22);
+    ctx.textAlign = 'right';
+    ctx.fillText('CPU', state.width - 14, 22);
+  }
+
+  // main loop
+  let last = performance.now();
+  function loop(now) {
+    const dt = now - last;
+    last = now;
+
+    // step at a stable rate (we don't use dt for physics for simplicity)
+    step();
+    draw();
+
+    requestAnimationFrame(loop);
+  }
+
+  // UI handlers
+  serveBtn.addEventListener('click', () => {
+    if (state.paused) {
+      serve(Math.random() > 0.5);
+    }
+  });
+  resetBtn.addEventListener('click', () => {
+    state.p1Score = 0;
+    state.p2Score = 0;
+    updateScoreboard();
+    resetPositions();
+    overlay.style.display = 'flex';
+    message.textContent = 'Click Serve to start';
+    state.running = false;
+    state.paused = true;
+  });
+
+  // allow clicking overlay to serve
+  overlay.addEventListener('click', (e) => {
+    if (state.paused) {
+      serve(Math.random() > 0.5);
+    }
+  });
+
+  // initial set
+  resetPositions();
+  overlay.style.display = 'flex';
+  message.textContent = 'Click Serve to start';
+
+  // kick off loop
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
